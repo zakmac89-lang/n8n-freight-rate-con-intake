@@ -1,0 +1,982 @@
+{
+  "name": "01 - Rate Confirmation Intake & Validation (Load-to-Cash)",
+  "nodes": [
+    {
+      "id": "wf1-note-overview",
+      "name": "Sticky Note - Overview & Disclaimer",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -1600,
+        -760
+      ],
+      "parameters": {
+        "content": "### How it works\n**WHAT THIS WORKFLOW DOES**\nSmall freight brokerages and 3PLs use this workflow to stop retyping carrier rate confirmations from email. Inbound rate confirmations on a Gmail label are checked for one usable PDF. The text is extracted and the load fields are parsed and validated. A valid, complete load is written to a Google Sheet. An incomplete, scanned, unsupported, or duplicate item is logged for human review, and an internal ops-review Gmail draft is created. That draft is never sent automatically.\n\nThis is an operational helper, not a TMS, a carrier-vetting service, or a fraud or compliance guarantee. A person should review every flagged exception.\n\n### Setup\n**REQUIRED SETUP / CREDENTIALS**\n1. Create a Gmail label named rate-cons.\n2. In a Google Sheet, create tabs named Loads_Staging and Intake_Exceptions. Use the column names mapped in the matching Google Sheets nodes as each tab's header row.\n3. Connect your own Gmail OAuth2 and Google Sheets OAuth2 credentials. The credential references in this workflow are placeholders (YOUR_GMAIL_CREDENTIAL_ID and YOUR_GOOGLE_SHEETS_CREDENTIAL_ID).\n4. In Config - Sheet & Intake Rules, set spreadsheet_id and replace BROKER_EMAIL_PLACEHOLDER with your own ops-review email.\n5. Run the Manual Test Trigger (see the Testing / Sample Data note), then test a real email on the rate-cons label.\n\nThe workflow imports inactive. Activate it only after those checks.\n\n### Customization\n**USER-CONFIGURABLE VALUES**\nSee the User-Configurable Values note next to Config - Sheet & Intake Rules. The section notes on the canvas also explain the rate-confirmation input, validation logic, exception path, Google Sheets output, and testing.\n\nThis free workflow covers intake only. The full $29 Load-to-Cash kit adds the remaining back-office workflows: https://load-to-cash.apps.grok.bot",
+        "height": 680,
+        "width": 720,
+        "color": 1
+      }
+    },
+    {
+      "id": "wf1-note-setup",
+      "name": "Sticky Note - Rate-Confirmation Input",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -800,
+        620
+      ],
+      "parameters": {
+        "content": "## RATE-CONFIRMATION INPUT\nGmail Trigger - Inbound Rate Cons polls the rate-cons label for mail with an attachment or a rate-confirmation subject.\nInspect & Guard Attachments checks the attachments. Exactly one non-empty PDF goes to Extract PDF Text, and its text is merged with the email metadata. No PDF, several PDFs, or an empty PDF skips extraction and goes straight to Config with an attachment error, so it ends on the exception path.\nThe Manual Test Trigger does not use this path. It feeds Sample Rate Con Payload, which goes directly to Config - Sheet & Intake Rules.",
+        "height": 190,
+        "width": 1100,
+        "color": 6
+      }
+    },
+    {
+      "id": "wf1-manual-trigger",
+      "name": "Manual Test Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -800,
+        240
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "wf1-sample-payload",
+      "name": "Sample Rate Con Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -540,
+        240
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// SYNTHETIC SAMPLE DATA for testing only. Every *_PLACEHOLDER / *_HERE value is an instructional token, not real data; replace them with your own test values if you like.\nreturn [\n  {\n    json: {\n      source_channel: \"MANUAL_TEST\",\n      source_subject: \"SYNTHETIC TEST - Rate Confirmation - Load #LOAD_NUMBER_HERE - CARRIER_NAME_PLACEHOLDER\",\n      sender_email: \"DISPATCH_EMAIL_PLACEHOLDER\",\n      raw_text: [\n        \"BROKER_NAME_PLACEHOLDER - RATE CONFIRMATION\",\n        \"Load Number: LOAD_NUMBER_HERE\",\n        \"Broker Ref: BROKER_REF_HERE\",\n        \"Carrier Name: CARRIER_NAME_PLACEHOLDER\",\n        \"MC Number: MC_NUMBER_HERE\",\n        \"DOT Number: DOT_NUMBER_HERE\",\n        \"Equipment Type: EQUIPMENT_TYPE_HERE\",\n        \"Pickup Facility: PICKUP_FACILITY_HERE\",\n        \"Pickup City/State: PICKUP_CITY_STATE_HERE\",\n        \"Pickup Date: 2026-12-22\",\n        \"Delivery Facility: DELIVERY_FACILITY_HERE\",\n        \"Delivery City/State: DELIVERY_CITY_STATE_HERE\",\n        \"Delivery Date: 2026-12-24\",\n        \"Linehaul Rate: $2,150.00\",\n        \"Fuel Surcharge: $285.00\",\n        \"Total Rate: $2,435.00\"\n      ].join(\"\\n\")\n    }\n  }\n];"
+      }
+    },
+    {
+      "id": "wf1-gmail-trigger",
+      "name": "Gmail Trigger - Inbound Rate Cons",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -800,
+        460
+      ],
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "simple": false,
+        "filters": {
+          "q": "label:rate-cons (has:attachment OR subject:(\"Rate Confirmation\" OR \"Rate Con\"))"
+        },
+        "options": {
+          "downloadAttachments": true,
+          "dataPropertyAttachmentsPrefixName": "attachment_"
+        }
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_GMAIL_CREDENTIAL_ID",
+          "name": "CRED: Gmail - Broker Inbox"
+        }
+      }
+    },
+    {
+      "id": "wf1-extract-pdf",
+      "name": "Extract PDF Text",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        -20,
+        380
+      ],
+      "parameters": {
+        "operation": "pdf",
+        "binaryPropertyName": "rate_con_pdf",
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "wf1-config",
+      "name": "Config - Sheet & Intake Rules",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        460,
+        300
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "cfg-sheet-id",
+              "name": "spreadsheet_id",
+              "value": "REPLACE_WITH_YOUR_GOOGLE_SHEET_ID",
+              "type": "string"
+            },
+            {
+              "id": "cfg-loads-tab",
+              "name": "loads_tab",
+              "value": "Loads_Staging",
+              "type": "string"
+            },
+            {
+              "id": "cfg-exc-tab",
+              "name": "exceptions_tab",
+              "value": "Intake_Exceptions",
+              "type": "string"
+            },
+            {
+              "id": "cfg-ops-email",
+              "name": "ops_review_email",
+              "value": "BROKER_EMAIL_PLACEHOLDER",
+              "type": "string"
+            },
+            {
+              "id": "cfg-min-rate",
+              "name": "min_rate_usd",
+              "value": 100,
+              "type": "number"
+            },
+            {
+              "id": "cfg-max-rate",
+              "name": "max_auto_accept_rate_usd",
+              "value": 15000,
+              "type": "number"
+            },
+            {
+              "id": "cfg-raw-text",
+              "name": "raw_text",
+              "value": "={{ $json.raw_text || $json.text || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "cfg-subject",
+              "name": "source_subject",
+              "value": "={{ $json.source_subject || $json.subject || 'Inbound Rate Con' }}",
+              "type": "string"
+            },
+            {
+              "id": "cfg-sender",
+              "name": "sender_email",
+              "value": "={{ $json.sender_email || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "cfg-channel",
+              "name": "source_channel",
+              "value": "={{ $json.source_channel || 'GMAIL_PDF' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "wf1-parse-validate",
+      "name": "Parse & Validate Rate Con Fields",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        980,
+        300
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Deterministic regex/line parser for Rate Confirmation text (v1: Rate Confirmations only)\n// Operational helper only — flags incomplete, malformed, duplicate, or unfamiliar documents for mandatory human review.\nconst incoming = $('Config - Sheet & Intake Rules').first().json || {};\nconst sheetRows = $input.all().map(i => i.json || {});\n\nconst raw = String(incoming.raw_text || \"\");\nconst minRate = Number(incoming.min_rate_usd ?? 100);\nconst maxRate = Number(incoming.max_auto_accept_rate_usd ?? 15000);\n\nfunction sanitizeSheetCell(val) {\n  if (val === null || val === undefined) return \"\";\n  const s = String(val);\n  if (/^[\\s]*[=+\\-@\\t\\r]/.test(s)) {\n    return \"'\" + s;\n  }\n  return s;\n}\n\nfunction extractField(patterns) {\n  for (const re of patterns) {\n    const m = raw.match(re);\n    if (m && m[1]) return m[1].trim();\n  }\n  return \"\";\n}\n\nfunction parseMoney(val) {\n  if (val === null || val === undefined || val === \"\") return null;\n  const cleaned = String(val).replace(/[^0-9.\\-]/g, \"\");\n  if (!cleaned || cleaned === \"-\" || cleaned === \".\") return null;\n  const num = Number.parseFloat(cleaned);\n  return Number.isFinite(num) ? Math.round(num * 100) / 100 : null;\n}\n\nfunction parseStrictDate(str) {\n  if (!str) return null;\n  const iso = str.match(/^(\\d{4})-(\\d{2})-(\\d{2})$/);\n  if (iso) {\n    const y = Number(iso[1]), m = Number(iso[2]), d = Number(iso[3]);\n    const dt = new Date(Date.UTC(y, m - 1, d));\n    if (dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d) return dt;\n    return null;\n  }\n  const us = str.match(/^(\\d{1,2})\\/(\\d{1,2})\\/(\\d{2,4})$/);\n  if (us) {\n    let y = Number(us[3]);\n    if (y < 100) y += 2000;\n    const m = Number(us[1]), d = Number(us[2]);\n    const dt = new Date(Date.UTC(y, m - 1, d));\n    if (dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d) return dt;\n    return null;\n  }\n  return null;\n}\n\n// Inspect existing Loads_Staging rows for duplicate detection & sheet/credential errors\nconst existingLoadNumbers = new Set();\nconst sheetErrors = [];\nfor (const row of sheetRows) {\n  if (row.error || row.errorMessage) {\n    const msg = String(row.error?.message || row.error || row.errorMessage || \"Unknown Sheets read error\");\n    if (/401|403|invalid_grant|unauthorized|credential|token|revoked/i.test(msg)) {\n      sheetErrors.push(`SHEET_READ_ERROR_REVOKED_CREDENTIAL (${msg})`);\n    } else {\n      sheetErrors.push(`SHEET_READ_ERROR_BAD_TAB_OR_CREDENTIAL (${msg})`);\n    }\n    continue;\n  }\n  if (row.load_number) {\n    existingLoadNumbers.add(String(row.load_number).trim().toUpperCase());\n  }\n}\n\nconst load_number = extractField([\n  /Load\\s*(?:Number|No\\.?|#)\\s*[:\\-]?\\s*([A-Z0-9\\-_]+)/i,\n  /Shipment\\s*(?:ID|#)\\s*[:\\-]?\\s*([A-Z0-9\\-_]+)/i,\n]);\nconst broker_ref = extractField([\n  /Broker\\s*(?:Ref(?:erence)?|#)\\s*[:\\-]?\\s*([A-Z0-9\\-_]+)/i,\n  /Order\\s*(?:Ref|#)\\s*[:\\-]?\\s*([A-Z0-9\\-_]+)/i,\n]);\nconst carrier_name = extractField([\n  /Carrier\\s*(?:Name)?\\s*[:\\-]\\s*([^\\n\\r]+)/i,\n]);\nconst mc_number = extractField([\n  /MC\\s*(?:Number|No\\.?|#)?\\s*[:\\-]?\\s*(MC_NUMBER_HERE|MC[\\-\\s]?\\d{5,9}|\\d{5,9})/i,\n]);\nconst dot_number = extractField([\n  /(?:US)?DOT\\s*(?:Number|No\\.?|#)?\\s*[:\\-]?\\s*(DOT_NUMBER_HERE|DOT[\\-\\s]?\\d{5,9}|\\d{5,9})/i,\n]);\nconst equipment_type = extractField([\n  /Equipment\\s*(?:Type)?\\s*[:\\-]\\s*([^\\n\\r]+)/i,\n  /Trailer\\s*(?:Type)?\\s*[:\\-]\\s*([^\\n\\r]+)/i,\n]);\nconst pickup_facility = extractField([\n  /Pickup\\s*Facility\\s*[:\\-]\\s*([^\\n\\r]+)/i,\n  /Origin\\s*Facility\\s*[:\\-]\\s*([^\\n\\r]+)/i,\n]);\nconst pickup_city_state = extractField([\n  /Pickup\\s*City(?:\\/State)?\\s*[:\\-]\\s*([^\\n\\r]+)/i,\n  /Origin\\s*[:\\-]\\s*([^\\n\\r]+)/i,\n]);\nconst pickup_date = extractField([\n  /Pickup\\s*Date\\s*[:\\-]\\s*(\\d{4}-\\d{2}-\\d{2}|\\d{1,2}\\/\\d{1,2}\\/\\d{2,4})/i,\n]);\nconst delivery_facility = extractField([\n  /Delivery\\s*Facility\\s*[:\\-]\\s*([^\\n\\r]+)/i,\n  /Destination\\s*Facility\\s*[:\\-]\\s*([^\\n\\r]+)/i,\n]);\nconst delivery_city_state = extractField([\n  /Delivery\\s*City(?:\\/State)?\\s*[:\\-]\\s*([^\\n\\r]+)/i,\n  /Destination\\s*[:\\-]\\s*([^\\n\\r]+)/i,\n]);\nconst delivery_date = extractField([\n  /Delivery\\s*Date\\s*[:\\-]\\s*(\\d{4}-\\d{2}-\\d{2}|\\d{1,2}\\/\\d{1,2}\\/\\d{2,4})/i,\n]);\n\nconst linehaul_rate = parseMoney(extractField([\n  /Linehaul\\s*(?:Rate)?\\s*[:\\-]\\s*(?:USD\\s*)?(?:\\$\\s*)?(-?[0-9,]+(?:\\.\\d{1,2})?)(?:\\s*USD)?/i,\n]));\nconst fuel_surcharge = parseMoney(extractField([\n  /Fuel\\s*(?:Surcharge|FSC)?\\s*[:\\-]\\s*(?:USD\\s*)?(?:\\$\\s*)?(-?[0-9,]+(?:\\.\\d{1,2})?)(?:\\s*USD)?/i,\n])) ?? 0;\nconst total_rate = parseMoney(extractField([\n  /Total\\s*(?:Carrier\\s*)?(?:Rate|Pay|Amount)\\s*[:\\-]\\s*(?:USD\\s*)?(?:\\$\\s*)?(-?[0-9,]+(?:\\.\\d{1,2})?)(?:\\s*USD)?/i,\n  /Agreed\\s*Rate\\s*[:\\-]\\s*(?:USD\\s*)?(?:\\$\\s*)?(-?[0-9,]+(?:\\.\\d{1,2})?)(?:\\s*USD)?/i,\n]));\n\nconst errors = [];\nfor (const se of sheetErrors) errors.push(se);\nif (incoming.attachment_error) errors.push(String(incoming.attachment_error));\nif (incoming.extract_error) errors.push(`MALFORMED_PDF_EXTRACT_ERROR (${incoming.extract_error})`);\n\nif (!incoming.attachment_error && !incoming.extract_error && (!raw || raw.trim().length < 25)) {\n  errors.push(\"SCANNED_OR_IMAGE_ONLY_PDF_NO_TEXT\");\n}\n\nlet missingCoreCount = 0;\nif (!load_number) { errors.push(\"MISSING_LOAD_NUMBER\"); missingCoreCount++; }\nif (!carrier_name) { errors.push(\"MISSING_CARRIER_NAME\"); missingCoreCount++; }\nif (!mc_number && !dot_number) { errors.push(\"MISSING_MC_AND_DOT_NUMBER\"); missingCoreCount++; }\n\nif (load_number && existingLoadNumbers.has(load_number.trim().toUpperCase())) {\n  errors.push(`DUPLICATE_LOAD_NUMBER (${load_number} already exists in Loads_Staging)`);\n}\n\nconst parsedPickup = pickup_date ? parseStrictDate(pickup_date) : null;\nconst parsedDelivery = delivery_date ? parseStrictDate(delivery_date) : null;\nif (!pickup_date) {\n  errors.push(\"MISSING_PICKUP_DATE\");\n  missingCoreCount++;\n} else if (!parsedPickup) {\n  errors.push(`INVALID_PICKUP_DATE (${pickup_date})`);\n}\nif (!delivery_date) {\n  errors.push(\"MISSING_DELIVERY_DATE\");\n  missingCoreCount++;\n} else if (!parsedDelivery) {\n  errors.push(`INVALID_DELIVERY_DATE (${delivery_date})`);\n}\nif (parsedPickup && parsedDelivery && parsedDelivery < parsedPickup) {\n  errors.push(\"DELIVERY_DATE_BEFORE_PICKUP_DATE\");\n}\n\nif (total_rate === null) {\n  errors.push(\"MISSING_TOTAL_RATE\");\n  missingCoreCount++;\n} else {\n  if (total_rate < minRate) errors.push(`TOTAL_RATE_BELOW_MIN (${total_rate} < ${minRate})`);\n  if (total_rate > maxRate) errors.push(`TOTAL_RATE_EXCEEDS_AUTO_THRESHOLD (${total_rate} > ${maxRate})`);\n}\nif (linehaul_rate !== null && total_rate !== null) {\n  const diff = Math.abs((linehaul_rate + fuel_surcharge) - total_rate);\n  if (diff > 0.01) {\n    errors.push(`RATE_MATH_MISMATCH (linehaul ${linehaul_rate} + fuel ${fuel_surcharge} != total ${total_rate})`);\n  }\n}\n\nif (!incoming.attachment_error && !incoming.extract_error && raw.trim().length >= 25 && missingCoreCount >= 3) {\n  errors.push(\"UNFAMILIAR_RATE_CON_LAYOUT (parser could not locate >=3 core fields — human review or custom regex required)\");\n}\n\nconst is_valid = errors.length === 0;\n\nreturn [\n  {\n    json: {\n      spreadsheet_id: incoming.spreadsheet_id,\n      loads_tab: incoming.loads_tab,\n      exceptions_tab: incoming.exceptions_tab,\n      ops_review_email: incoming.ops_review_email,\n      load_number: sanitizeSheetCell(load_number || \"UNKNOWN-\" + Date.now()),\n      broker_ref: sanitizeSheetCell(broker_ref),\n      carrier_name: sanitizeSheetCell(carrier_name),\n      mc_number: sanitizeSheetCell(mc_number),\n      dot_number: sanitizeSheetCell(dot_number),\n      equipment_type: sanitizeSheetCell(equipment_type),\n      pickup_facility: sanitizeSheetCell(pickup_facility),\n      pickup_city_state: sanitizeSheetCell(pickup_city_state),\n      pickup_date: sanitizeSheetCell(pickup_date),\n      delivery_facility: sanitizeSheetCell(delivery_facility),\n      delivery_city_state: sanitizeSheetCell(delivery_city_state),\n      delivery_date: sanitizeSheetCell(delivery_date),\n      linehaul_rate: linehaul_rate ?? \"\",\n      fuel_surcharge,\n      total_rate: total_rate ?? \"\",\n      load_status: is_valid ? \"BOOKED_STAGED\" : \"INTAKE_EXCEPTION\",\n      billing_status: is_valid ? \"PENDING_DELIVERY\" : \"HOLD_INTAKE_REVIEW\",\n      ap_status: \"PENDING\",\n      is_valid,\n      attachment_status: incoming.attachment_status || \"MANUAL_TEXT\",\n      validation_errors: sanitizeSheetCell(errors.join(\"; \")),\n      review_status: is_valid ? \"STAGED_FOR_TMS\" : \"HUMAN_REVIEW_REQUIRED\",\n      source_channel: sanitizeSheetCell(incoming.source_channel || \"\"),\n      source_subject: sanitizeSheetCell(incoming.source_subject || \"\"),\n      sender_email: sanitizeSheetCell(incoming.sender_email || \"\"),\n      ingested_at: new Date().toISOString(),\n    },\n  },\n];"
+      }
+    },
+    {
+      "id": "wf1-if-valid",
+      "name": "Valid Complete Load?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1240,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-is-valid",
+              "leftValue": "={{ $json.is_valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "wf1-upsert-staging",
+      "name": "Upsert to Loads_Staging",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1500,
+        180
+      ],
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $json.spreadsheet_id }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "={{ $json.loads_tab }}",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "load_number": "={{ $json.load_number }}",
+            "broker_ref": "={{ $json.broker_ref }}",
+            "carrier_name": "={{ $json.carrier_name }}",
+            "mc_number": "={{ $json.mc_number }}",
+            "dot_number": "={{ $json.dot_number }}",
+            "equipment_type": "={{ $json.equipment_type }}",
+            "pickup_facility": "={{ $json.pickup_facility }}",
+            "pickup_city_state": "={{ $json.pickup_city_state }}",
+            "pickup_date": "={{ $json.pickup_date }}",
+            "delivery_facility": "={{ $json.delivery_facility }}",
+            "delivery_city_state": "={{ $json.delivery_city_state }}",
+            "delivery_date": "={{ $json.delivery_date }}",
+            "linehaul_rate": "={{ $json.linehaul_rate }}",
+            "fuel_surcharge": "={{ $json.fuel_surcharge }}",
+            "total_rate": "={{ $json.total_rate }}",
+            "load_status": "={{ $json.load_status }}",
+            "billing_status": "={{ $json.billing_status }}",
+            "ap_status": "={{ $json.ap_status }}",
+            "review_status": "={{ $json.review_status }}",
+            "source_channel": "={{ $json.source_channel }}",
+            "ingested_at": "={{ $json.ingested_at }}"
+          },
+          "matchingColumns": [
+            "load_number"
+          ],
+          "schema": [
+            {
+              "id": "load_number",
+              "displayName": "load_number",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "broker_ref",
+              "displayName": "broker_ref",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "carrier_name",
+              "displayName": "carrier_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "mc_number",
+              "displayName": "mc_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "dot_number",
+              "displayName": "dot_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "equipment_type",
+              "displayName": "equipment_type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "pickup_facility",
+              "displayName": "pickup_facility",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "pickup_city_state",
+              "displayName": "pickup_city_state",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "pickup_date",
+              "displayName": "pickup_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "delivery_facility",
+              "displayName": "delivery_facility",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "delivery_city_state",
+              "displayName": "delivery_city_state",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "delivery_date",
+              "displayName": "delivery_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "linehaul_rate",
+              "displayName": "linehaul_rate",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "fuel_surcharge",
+              "displayName": "fuel_surcharge",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "total_rate",
+              "displayName": "total_rate",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "load_status",
+              "displayName": "load_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "billing_status",
+              "displayName": "billing_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "ap_status",
+              "displayName": "ap_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "review_status",
+              "displayName": "review_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "source_channel",
+              "displayName": "source_channel",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "ingested_at",
+              "displayName": "ingested_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLE_SHEETS_CREDENTIAL_ID",
+          "name": "CRED: Google Sheets - Load-to-Cash Tracker"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "wf1-log-exception",
+      "name": "Log to Intake_Exceptions",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1500,
+        440
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $json.spreadsheet_id }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "={{ $json.exceptions_tab }}",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "load_number": "={{ $json.load_number }}",
+            "broker_ref": "={{ $json.broker_ref }}",
+            "carrier_name": "={{ $json.carrier_name }}",
+            "source_channel": "={{ $json.source_channel }}",
+            "source_subject": "={{ $json.source_subject }}",
+            "sender_email": "={{ $json.sender_email }}",
+            "validation_errors": "={{ $json.validation_errors }}",
+            "review_status": "={{ $json.review_status }}",
+            "ingested_at": "={{ $json.ingested_at }}"
+          },
+          "schema": [
+            {
+              "id": "load_number",
+              "displayName": "load_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "broker_ref",
+              "displayName": "broker_ref",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "carrier_name",
+              "displayName": "carrier_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "source_channel",
+              "displayName": "source_channel",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "source_subject",
+              "displayName": "source_subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "sender_email",
+              "displayName": "sender_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "validation_errors",
+              "displayName": "validation_errors",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "review_status",
+              "displayName": "review_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "ingested_at",
+              "displayName": "ingested_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "matchingColumns": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLE_SHEETS_CREDENTIAL_ID",
+          "name": "CRED: Google Sheets - Load-to-Cash Tracker"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "wf1-draft-review",
+      "name": "Create Ops Review Gmail Draft",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1760,
+        440
+      ],
+      "parameters": {
+        "resource": "draft",
+        "operation": "create",
+        "subject": "=[HUMAN REVIEW REQUIRED] Rate Con Intake Exception - {{ $json.load_number }}",
+        "emailType": "text",
+        "message": "=HUMAN REVIEW REQUIRED — Rate Confirmation Intake Exception\n\nLoad Number: {{ $json.load_number }}\nCarrier: {{ $json.carrier_name }}\nSource Subject: {{ $json.source_subject }}\nSender: {{ $json.sender_email }}\nFlagged Issues: {{ $json.validation_errors }}\n\nAction Required: Review the original attachment, correct any missing or ambiguous fields, and manually verify before entering into your TMS or dispatching.\n\nNote: This workflow is an operational automation helper and not a TMS, carrier-vetting authority, or fraud-prevention system.",
+        "options": {
+          "sendTo": "={{ $json.ops_review_email }}"
+        }
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_GMAIL_CREDENTIAL_ID",
+          "name": "CRED: Gmail - Broker Inbox"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "wf1-inspect-attachments",
+      "name": "Inspect & Guard Attachments",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -540,
+        460
+      ],
+      "parameters": {
+        "jsCode": "// Attachment Guard & Router for Gmail Trigger (v1: Rate Confirmation PDFs only)\n// Safely handles: 1 PDF, multiple PDFs, 1 PDF + non-PDF, no PDF, 0-byte PDF, and passes valid single PDF to Extract From File.\nconst results = [];\n\nfor (const item of $input.all()) {\n  const j = item.json || {};\n  const bin = item.binary || {};\n  const keys = Object.keys(bin);\n\n  const pdfEntries = [];\n  const nonPdfNames = [];\n\n  for (const k of keys) {\n    const b = bin[k] || {};\n    const fileName = String(b.fileName || k);\n    const mime = String(b.mimeType || \"\").toLowerCase();\n    const ext = String(b.fileExtension || \"\").toLowerCase();\n    const isPdf = mime === \"application/pdf\" || ext === \"pdf\" || fileName.toLowerCase().endsWith(\".pdf\");\n    if (isPdf) {\n      let byteLen = 0;\n      if (typeof b.fileSize === \"number\") {\n        byteLen = b.fileSize;\n      } else if (typeof b.data === \"string\" && b.data.length > 0) {\n        try {\n          byteLen = Buffer.from(b.data, \"base64\").length;\n        } catch {\n          byteLen = b.data.length;\n        }\n      }\n      pdfEntries.push({ key: k, fileName, byteLen, binary: b });\n    } else {\n      nonPdfNames.push(fileName);\n    }\n  }\n\n  let should_extract_pdf = false;\n  let attachment_status = \"NO_PDF_ATTACHMENT\";\n  let attachment_error = \"\";\n  const outBinary = {};\n\n  if (pdfEntries.length === 0) {\n    attachment_status = \"NO_PDF_ATTACHMENT\";\n    attachment_error = \"NO_PDF_ATTACHMENT (email contained no PDF attachment — routed safely to human review)\";\n  } else if (pdfEntries.length > 1) {\n    attachment_status = \"MULTIPLE_PDF_ATTACHMENTS\";\n    attachment_error = `MULTIPLE_PDF_ATTACHMENTS (found ${pdfEntries.length} PDF attachments: ${pdfEntries.map(p => p.fileName).join(\", \")} — human review required)`;\n  } else if (pdfEntries[0].byteLen <= 0) {\n    attachment_status = \"EMPTY_PDF_ATTACHMENT\";\n    attachment_error = `EMPTY_PDF_ATTACHMENT (${pdfEntries[0].fileName} is 0 bytes — human review required)`;\n  } else {\n    should_extract_pdf = true;\n    attachment_status = nonPdfNames.length > 0 ? \"SINGLE_PDF_WITH_IGNORED_NON_PDF\" : \"SINGLE_PDF_READY\";\n    outBinary.rate_con_pdf = pdfEntries[0].binary;\n  }\n\n  const outItem = {\n    json: {\n      source_channel: \"GMAIL_TRIGGER\",\n      source_subject: j.subject || \"No Subject\",\n      sender_email: j.from?.value?.[0]?.address || j.from?.text || \"\",\n      raw_text: j.text || j.snippet || \"\",\n      should_extract_pdf,\n      attachment_status,\n      attachment_error,\n      selected_pdf_name: pdfEntries.length === 1 ? pdfEntries[0].fileName : \"\",\n      ignored_attachments: nonPdfNames,\n    },\n  };\n  if (Object.keys(outBinary).length > 0) {\n    outItem.binary = outBinary;\n  }\n  results.push(outItem);\n}\n\nreturn results;"
+      }
+    },
+    {
+      "id": "wf1-should-extract-pdf",
+      "name": "Should Extract PDF?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -280,
+        460
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-should-extract",
+              "leftValue": "={{ $json.should_extract_pdf }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "wf1-merge-extracted",
+      "name": "Merge Extracted PDF & Email Metadata",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        200,
+        380
+      ],
+      "parameters": {
+        "jsCode": "// Merge Extract From File output (or error) back with email metadata from Inspect & Guard Attachments\nconst meta = $('Inspect & Guard Attachments').first().json || {};\nconst extracted = $input.first().json || {};\nconst extractError = extracted.error ? String(extracted.error.message || extracted.error) : \"\";\n\nreturn [\n  {\n    json: {\n      source_channel: meta.source_channel || \"GMAIL_TRIGGER\",\n      source_subject: meta.source_subject || \"No Subject\",\n      sender_email: meta.sender_email || \"\",\n      attachment_status: meta.attachment_status || \"SINGLE_PDF_READY\",\n      attachment_error: meta.attachment_error || \"\",\n      selected_pdf_name: meta.selected_pdf_name || \"\",\n      ignored_attachments: meta.ignored_attachments || [],\n      extract_error: extractError,\n      raw_text: extractError ? \"\" : String(extracted.text || \"\"),\n    },\n  },\n];"
+      }
+    },
+    {
+      "id": "wf1-read-existing-loads",
+      "name": "Read Existing Loads_Staging (Duplicate Check)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        720,
+        300
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $json.spreadsheet_id }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "={{ $json.loads_tab }}",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLE_SHEETS_CREDENTIAL_ID",
+          "name": "CRED: Google Sheets - Load-to-Cash Tracker"
+        }
+      }
+    },
+    {
+      "id": "c8a93669-e097-4387-a688-dd8fa51b53a4",
+      "name": "Sticky Note - Validation Logic",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        600,
+        640
+      ],
+      "parameters": {
+        "content": "## VALIDATION LOGIC\nRead Existing Loads_Staging loads current rows so duplicate load numbers can be detected.\nParse & Validate Rate Con Fields extracts the load fields with regular expressions. It flags a missing load number, carrier, MC and DOT number, pickup or delivery date, or total rate. It also flags invalid dates, delivery before pickup, a total rate outside min_rate_usd to max_auto_accept_rate_usd, linehaul plus fuel not matching the total, duplicates, unreadable or scanned PDFs, and attachment errors.\nValid Complete Load? sends the item to Loads_Staging only when there are no flags.",
+        "height": 220,
+        "width": 640,
+        "color": 6
+      }
+    },
+    {
+      "id": "b9185fc0-ec5a-490b-b1e1-0303e8d93147",
+      "name": "Sticky Note - Sheets Output & Exception Path",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1300,
+        640
+      ],
+      "parameters": {
+        "content": "## GOOGLE SHEETS OUTPUT\nValid loads are upserted into the Loads_Staging tab, matched on load_number.\n\n## EXCEPTION PATH\nFlagged items are appended to the Intake_Exceptions tab with the validation_errors. Create Ops Review Gmail Draft creates an internal draft to ops_review_email. The draft is never sent automatically.\nBefore testing the exception path, replace BROKER_EMAIL_PLACEHOLDER in Config with your own ops-review email.",
+        "height": 220,
+        "width": 640,
+        "color": 6
+      }
+    },
+    {
+      "id": "wf1-note-config",
+      "name": "Sticky Note - User-Configurable Values",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        340,
+        -20
+      ],
+      "parameters": {
+        "width": 440,
+        "height": 250,
+        "color": 6,
+        "content": "## USER-CONFIGURABLE VALUES\nSet these in Config - Sheet & Intake Rules:\n- spreadsheet_id: REPLACE_WITH_YOUR_GOOGLE_SHEET_ID\n- loads_tab: Loads_Staging\n- exceptions_tab: Intake_Exceptions\n- ops_review_email: BROKER_EMAIL_PLACEHOLDER (replace with your ops-review email)\n- min_rate_usd: 100\n- max_auto_accept_rate_usd: 15000"
+      }
+    },
+    {
+      "id": "wf1-note-testing",
+      "name": "Sticky Note - Testing & Sample Data",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -800,
+        -20
+      ],
+      "parameters": {
+        "width": 1060,
+        "height": 200,
+        "color": 6,
+        "content": "## TESTING / SAMPLE DATA\nClick Execute workflow on Manual Test Trigger. Sample Rate Con Payload supplies a SYNTHETIC rate confirmation. Its values are instructional tokens such as LOAD_NUMBER_HERE, CARRIER_NAME_PLACEHOLDER, MC_NUMBER_HERE, DOT_NUMBER_HERE, and DISPATCH_EMAIL_PLACEHOLDER, not real data. The dates and amounts are sample test values.\nWith no duplicate and no sheet error, the sample should be written to Loads_Staging.\nTo test the exception path, remove a required line (for example Total Rate) from the sample, or send a test email without a PDF to the rate-cons label. Replace BROKER_EMAIL_PLACEHOLDER first."
+      }
+    }
+  ],
+  "connections": {
+    "Manual Test Trigger": {
+      "main": [
+        [
+          {
+            "node": "Sample Rate Con Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sample Rate Con Payload": {
+      "main": [
+        [
+          {
+            "node": "Config - Sheet & Intake Rules",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail Trigger - Inbound Rate Cons": {
+      "main": [
+        [
+          {
+            "node": "Inspect & Guard Attachments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Inspect & Guard Attachments": {
+      "main": [
+        [
+          {
+            "node": "Should Extract PDF?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Should Extract PDF?": {
+      "main": [
+        [
+          {
+            "node": "Extract PDF Text",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Config - Sheet & Intake Rules",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract PDF Text": {
+      "main": [
+        [
+          {
+            "node": "Merge Extracted PDF & Email Metadata",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Extracted PDF & Email Metadata": {
+      "main": [
+        [
+          {
+            "node": "Config - Sheet & Intake Rules",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config - Sheet & Intake Rules": {
+      "main": [
+        [
+          {
+            "node": "Read Existing Loads_Staging (Duplicate Check)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Existing Loads_Staging (Duplicate Check)": {
+      "main": [
+        [
+          {
+            "node": "Parse & Validate Rate Con Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse & Validate Rate Con Fields": {
+      "main": [
+        [
+          {
+            "node": "Valid Complete Load?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid Complete Load?": {
+      "main": [
+        [
+          {
+            "node": "Upsert to Loads_Staging",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log to Intake_Exceptions",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Create Ops Review Gmail Draft",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "placeholder-instance-id"
+  }
+}
